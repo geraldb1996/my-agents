@@ -507,19 +507,35 @@ func _build_project_folder_row(path: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	var select := Button.new()
-	select.text = path
+	select.text = _project_folder_name(path)
 	select.tooltip_text = path
 	select.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	select.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	select.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	select.pressed.connect(_on_saved_project_selected.bind(path))
 	row.add_child(select)
+	var route := Label.new()
+	route.text = path
+	route.tooltip_text = path
+	route.theme_type_variation = &"MutedLabel"
+	route.add_theme_font_size_override("font_size", 10)
+	route.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	route.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	route.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(route)
 	var remove := Button.new()
 	remove.text = tr("Remove")
 	remove.tooltip_text = tr("Remove saved project")
 	remove.pressed.connect(_on_saved_project_removed.bind(path))
 	row.add_child(remove)
 	return row
+
+
+func _project_folder_name(path: String) -> String:
+	var clean := path.strip_edges()
+	while clean.ends_with("/") or clean.ends_with("\\"):
+		clean = clean.substr(0, clean.length() - 1)
+	var folder := clean.get_file()
+	return folder if not folder.is_empty() else clean
 
 
 func _on_saved_project_selected(path: String) -> void:
@@ -555,6 +571,8 @@ func _apply_project(path: String) -> void:
 		return
 	profile.project = path
 	ProfileStore.save_profile(profile)
+	AgentManager.reset_workspace(_current_id)
+	EventBus.profile_saved.emit(profile)
 	project_path_edit.text = path
 	project_path_edit.tooltip_text = path
 	%SendButton.disabled = path.is_empty()

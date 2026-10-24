@@ -13,6 +13,7 @@ const SENDER_COLORS := [
 ]
 
 const TYPING_STATES := ["thinking", "working", "reading", "coding", "terminal", "searching", "question", "approval"]
+const MAX_BUBBLE_CHARS := 4000
 
 @onready var messages_box: VBoxContainer = %MessagesBox
 @onready var scroll: ScrollContainer = %Scroll
@@ -61,6 +62,9 @@ func _ready() -> void:
 
 func _build_filter_options() -> void:
 	var keep_name := _filter_name
+	var keep_id := ""
+	if %AgentFilter.selected >= 0 and %AgentFilter.selected < _opt_ids.size():
+		keep_id = _opt_ids[%AgentFilter.selected]
 	%AgentFilter.clear()
 	_opt_ids.clear()
 	_opt_ids.append("")
@@ -73,6 +77,9 @@ func _build_filter_options() -> void:
 		%AgentFilter.add_item(profile.name)
 	var idx := 0
 	for i in range(1, _opt_ids.size()):
+		if not keep_id.is_empty() and _opt_ids[i] == keep_id:
+			idx = i
+			break
 		var profile := ProfileStore.get_profile(_opt_ids[i])
 		if profile != null and profile.name == keep_name:
 			idx = i
@@ -140,6 +147,12 @@ func _on_chat_message(sender: String, content: String, _mentions: Array, timesta
 	_autoscroll()
 
 
+func _bubble_text(content: String) -> String:
+	if content.length() <= MAX_BUBBLE_CHARS:
+		return content
+	return content.substr(0, MAX_BUBBLE_CHARS) + "\n…"
+
+
 func _add_bubble(sender: String, content: String, timestamp: int, is_agent: bool, message_index: int) -> void:
 	var is_user := sender == "user"
 	var is_system := sender == "system"
@@ -196,7 +209,7 @@ func _add_bubble(sender: String, content: String, timestamp: int, is_agent: bool
 
 	var body := Label.new()
 	body.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-	body.text = content
+	body.text = _bubble_text(content)
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body.size_flags_horizontal = Control.SIZE_FILL
 	body.custom_minimum_size = Vector2(280, 0)
@@ -502,8 +515,6 @@ func _on_profile_deleted(agent_id: String) -> void:
 
 func _on_profile_saved(_profile: AgentProfile) -> void:
 	_build_filter_options()
-	if _filter_name.is_empty():
-		_populate_history()
 
 
 func _update_typing_label() -> void:

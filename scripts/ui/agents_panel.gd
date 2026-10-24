@@ -50,6 +50,7 @@ func _ready() -> void:
 	EventBus.agent_context_usage.connect(_on_context_usage)
 	EventBus.session_renamed.connect(_on_session_renamed)
 	EventBus.session_titles_loaded.connect(_on_session_titles_loaded)
+	EventBus.agent_workspace_changed.connect(_on_workspace_changed)
 	%NewButton.pressed.connect(_on_new_pressed)
 	%RefreshDataButton.pressed.connect(func() -> void: refresh_data_requested.emit())
 	%ContextMenu.id_pressed.connect(_on_context_menu_pressed)
@@ -115,9 +116,10 @@ func _build_card(profile: AgentProfile) -> Control:
 	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var name_label := Label.new()
 	name_label.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-	name_label.text = _card_name_text(profile)
+	var workspace := AgentManager.get_workspace(profile.id)
+	name_label.text = _card_name_text(profile, workspace)
 	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	name_label.tooltip_text = profile.project
+	name_label.tooltip_text = workspace
 	info.add_child(name_label)
 	var session_label := Label.new()
 	session_label.name = "SessionLabel"
@@ -180,6 +182,10 @@ func _build_card(profile: AgentProfile) -> Control:
 	card.set_meta("avatar", avatar)
 	card.set_meta("variant_label", variant_label)
 	card.set_meta("session_label", session_label)
+	card.set_meta("name_label", name_label)
+	card.set_meta("meta_label", meta_label)
+	card.set_meta("project", profile.project)
+	card.set_meta("anim_key", str(profile.animations))
 	_update_card_state(profile.id, _get_state(profile.id))
 	return card
 
@@ -217,8 +223,11 @@ func move_agent(source_id: String, target_id: String, after: bool) -> void:
 		refresh()
 
 
-func _card_name_text(profile: AgentProfile) -> String:
-	var folder := _folder_name(profile.project)
+func _card_name_text(profile: AgentProfile, workspace: String = "") -> String:
+	var path := workspace.strip_edges()
+	if path.is_empty():
+		path = profile.project
+	var folder := _folder_name(path)
 	if folder.is_empty():
 		return profile.name
 	return "%s - %s" % [profile.name, folder]
@@ -324,6 +333,23 @@ func _update_card_session(agent_id: String) -> void:
 	if profile == null:
 		return
 	label.text = _session_text(profile)
+
+
+func _on_workspace_changed(agent_id: String, _workspace: String) -> void:
+	_update_card_workspace(agent_id)
+
+
+func _update_card_workspace(agent_id: String) -> void:
+	var card: Control = _cards.get(agent_id)
+	if card == null:
+		return
+	var name_label: Label = card.get_meta("name_label")
+	var profile := ProfileStore.get_profile(agent_id)
+	if name_label == null or profile == null:
+		return
+	var workspace := AgentManager.get_workspace(agent_id)
+	name_label.text = _card_name_text(profile, workspace)
+	name_label.tooltip_text = workspace
 
 
 func _on_card_input(event: InputEvent, agent_id: String) -> void:
@@ -546,8 +572,43 @@ func set_data_refreshing(refreshing: bool) -> void:
 	%RefreshDataButton.text = "Refreshing data..." if refreshing else "Refresh data"
 
 
-func _on_profile_saved(_profile: AgentProfile) -> void:
-	refresh()
+func _on_profile_saved(profile: AgentProfile) -> void:
+	if not _cards.has(profile.id):
+		refresh()
+		return
+	var card: Control = _cards[profile.id]
+	if str(card.get_meta("project", "")) != profile.project:
+		refresh()
+		return
+	_update_card_profile(profile)
+
+
+func _update_card_profile(profile: AgentProfile) -> void:
+	var card: Control = _cards.get(profile.id)
+	if card == null:
+		return
+	var workspace := AgentManager.get_workspace(profile.id)
+	var name_label: Label = card.get_meta("name_label")
+	if name_label != null:
+		name_label.text = _card_name_text(profile, workspace)
+		name_label.tooltip_text = workspace
+	var session_label: Label = card.get_meta("session_label")
+	if session_label != null:
+		session_label.text = _session_text(profile)
+	var meta_label: Label = card.get_meta("meta_label")
+	if meta_label != null:
+		meta_label.text = profile.model
+	var variant_label: Label = card.get_meta("variant_label")
+	if variant_label != null:
+		variant_label.text = profile.model_variant
+		variant_label.visible = not profile.model_variant.is_empty()
+	var anim_key := str(profile.animations)
+	var avatar: CharacterAvatar = card.get_meta("avatar")
+	if avatar != null and anim_key != str(card.get_meta("anim_key", "")):
+		card.set_meta("anim_key", anim_key)
+		avatar.set_profile(profile)
+		avatar.set_state(_get_state(profile.id))
+	_apply_card_styles()
 
 
 func _on_profile_deleted(_agent_id: String) -> void:
@@ -571,6 +632,7 @@ func _update_card_state(agent_id: String, state: String) -> void:
 	var state_label: Label = card.get_meta("state_label")
 	var avatar: CharacterAvatar = card.get_meta("avatar")
 	state_label.text = STATE_LABELS.get(state, state.capitalize())
+	state_label.modulate = CharacterAvatar.STATE_COLORS.get(state, Color.WHITE).lerp(ThemeManager.color("text"), 0.25)
 	avatar.set_state(state)
 
 

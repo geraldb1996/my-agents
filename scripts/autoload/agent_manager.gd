@@ -46,6 +46,10 @@ var _git_timers: Dictionary = {}
 var _git_threads: Dictionary = {}
 var _file_status: Dictionary = {}
 
+const WORKSPACE_POLL_INTERVAL_MS := 5000
+var _workspace_poll_at_ms: int = 0
+var _workspace_polling: bool = false
+
 const CHAT_MAX_DEPTH := 3
 var _chat_inbox: Dictionary = {}
 var _chat_depth: Dictionary = {}
@@ -69,6 +73,7 @@ func _process(_delta: float) -> void:
 	for agent_id in _runners.keys():
 		(_runners[agent_id] as OpenCodeRunner).poll()
 	_apply_git_refresh()
+	_poll_workspaces()
 
 
 func _exit_tree() -> void:
@@ -91,6 +96,68 @@ func get_session(agent_id: String) -> Dictionary:
 	return sessions[agent_id]
 
 
+func get_workspace(agent_id: String) -> String:
+	var session := get_session(agent_id)
+	var workspace := str(session.get("workspace", ""))
+	if workspace.is_empty():
+		var profile := get_profile(agent_id)
+		return profile.project if profile != null else ""
+	return workspace
+
+
+func _set_workspace(agent_id: String, workspace: String) -> void:
+	if workspace.is_empty():
+		return
+	var session := get_session(agent_id)
+	if str(session.get("workspace", "")) == workspace:
+		return
+	session["workspace"] = workspace
+	EventBus.agent_workspace_changed.emit(agent_id, workspace)
+
+
+func _emit_workspace(agent_id: String) -> void:
+	if sessions.has(agent_id):
+		sessions[agent_id].erase("workspace")
+	EventBus.agent_workspace_changed.emit(agent_id, get_workspace(agent_id))
+
+
+func reset_workspace(agent_id: String) -> void:
+	_emit_workspace(agent_id)
+
+
+func _poll_workspaces() -> void:
+	if _workspace_polling or not OpenCodeServer.is_ready():
+		return
+	var now := Time.get_ticks_msec()
+	if now < _workspace_poll_at_ms:
+		return
+	_workspace_poll_at_ms = now + WORKSPACE_POLL_INTERVAL_MS
+	_workspace_polling = true
+	OpenCodeServer.get_json("/api/session?limit=200", func(code: int, response: Variant) -> void:
+		_workspace_polling = false
+		if code != 200 or not (response is Dictionary):
+			return
+		var entries: Variant = response.get("data", [])
+		if entries is not Array:
+			return
+		var locations := {}
+		for entry in entries:
+			if entry is not Dictionary:
+				continue
+			var location: Variant = entry.get("location", {})
+			if location is not Dictionary:
+				continue
+			locations[str(entry.get("id", ""))] = str(location.get("directory", ""))
+		for agent_id in sessions:
+			if not (str((sessions[agent_id] as Dictionary).get("state", "")) in ACTIVE_STATES):
+				continue
+			var sid := str((sessions[agent_id] as Dictionary).get("opencode_session", ""))
+			if sid.is_empty() or not locations.has(sid):
+				continue
+			_set_workspace(agent_id, str(locations[sid]))
+	)
+
+
 func select_agent(agent_id: String) -> void:
 	selected_agent_id = agent_id
 	var profile := get_profile(agent_id)
@@ -104,6 +171,7 @@ func start_agent(agent_id: String) -> void:
 		session["opencode_session"] = ""
 	set_state(agent_id, "idle")
 	ProfileStore.save_session(agent_id, session)
+	_emit_workspace(agent_id)
 	EventBus.agent_started.emit(agent_id)
 
 
@@ -290,6 +358,7 @@ func delete_session(agent_id: String) -> void:
 	_reset_temp_skills(agent_id)
 	emit_output(agent_id, "[session] deleted — next task starts fresh")
 	set_state(agent_id, "offline")
+	_emit_workspace(agent_id)
 
 
 func delete_archived_session(agent_id: String, opencode_session_id: String) -> void:
@@ -312,6 +381,7 @@ func new_session(agent_id: String) -> void:
 	_reset_temp_skills(agent_id)
 	emit_output(agent_id, "[session] new session — previous kept in history")
 	set_state(agent_id, "offline")
+	_emit_workspace(agent_id)
 
 
 func _reset_temp_skills(agent_id: String) -> void:
@@ -340,6 +410,7 @@ func switch_session(agent_id: String, opencode_session_id: String) -> void:
 	_reset_temp_skills(agent_id)
 	emit_output(agent_id, "[session] switched to %s" % opencode_session_id)
 	set_state(agent_id, "offline")
+	_emit_workspace(agent_id)
 
 
 func rename_session(agent_id: String, title: String) -> void:
@@ -846,6 +917,10 @@ func _handle_event(agent_id: String, event: Dictionary) -> void:
 		psession = str(part.get("sessionID", ""))
 	if not psession.is_empty() and str(session.get("opencode_session", "")).is_empty():
 		session["opencode_session"] = psession
+		if str(session.get("workspace", "")).is_empty():
+			var profile := get_profile(agent_id)
+			if profile != null:
+				_set_workspace(agent_id, profile.project)
 		ProfileStore.save_session(agent_id, session)
 
 	match etype:
